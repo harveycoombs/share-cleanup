@@ -1,48 +1,12 @@
-import psycopg
-import boto3
-import yaml
-import os
+import time
 
-from database import get_connection
+DAY_MS = 24 * 60 * 60 * 1000
 
-CONFIG = yaml.safe_load(open(f"{os.getcwd().replace("\\", "/")}/config.yaml"))
+async def get_expired_access_ids(db):
+    now = int(time.time() * 1000)
 
-def get_expired_uploads():
-    connection = get_connection()
+    result = await db.prepare(
+        "SELECT access_id FROM uploads WHERE created_at < ? AND COALESCE(expires_at, 0) <= ? AND access_id != ''"
+    ).bind(now - DAY_MS, now).all()
 
-    cursor = connection.cursor(row_factory=psycopg.rows.dict_row)
-
-    try:
-        cursor.execute("SELECT title, upload_id FROM share.uploads WHERE EXTRACT(DAY FROM (NOW() - share.uploads.upload_date)) > 2")
-        uploads = cursor.fetchall()
-
-        return uploads
-    except:
-        raise
-    finally:
-        cursor.close()
-        connection.close()
-
-def delete_upload_from_database(upload_id):
-    connection = get_connection()
-
-    cursor = connection.cursor()
-
-    try:
-        cursor.execute("DELETE FROM share.uploads WHERE upload_id = %s", (upload_id,))
-        connection.commit()
-    except:
-        raise
-    finally:
-        cursor.close()
-        connection.close()
-
-def delete_upload_from_storage(upload_id):
-    client = boto3.client(
-        "s3", 
-        endpoint_url=CONFIG["storage"]["endpoint_url"], 
-        aws_access_key_id=CONFIG["storage"]["access_key_id"], 
-        aws_secret_access_key=CONFIG["storage"]["secret_access_key"]
-    )
-
-    client.delete_object(Bucket="share", Key=f"uploads/{upload_id}")
+    return {row.access_id for row in result.results}
